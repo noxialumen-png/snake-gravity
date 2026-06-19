@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Snake con Gravedad</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #0a0a0f;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Segoe UI', monospace;
+    color: #e0e0e0;
+    user-select: none;
+  }
+
+  h1 {
+    font-size: 2rem;
+    margin-bottom: 8px;
+    letter-spacing: 4px;
+    color: #7fff7f;
+    text-shadow: 0 0 20px #7fff7f88;
+  }
+
+  #info-bar {
+    display: flex;
+    gap: 40px;
+    margin-bottom: 14px;
+    font-size: 0.95rem;
+    color: #aaa;
+  }
+
+  #info-bar span { color: #fff; font-weight: bold; }
+
+  #gravity-bar {
+    width: 420px;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.85rem;
+    color: #aaa;
+  }
+
+  #gravity-progress {
+    flex: 1;
+    height: 6px;
+    background: #222;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+
+  #gravity-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #ff6b6b, #ffd93d);
+    border-radius: 3px;
+    transition: width 0.1s linear;
+  }
+
+  #gravity-label {
+    font-size: 1.1rem;
+    width: 28px;
+    text-align: center;
+  }
+
+  canvas {
+    border: 2px solid #2a2a3a;
+    border-radius: 4px;
+    box-shadow: 0 0 40px #7fff7f22;
+  }
+
+  #overlay {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: #0a0a0fee;
+    border-radius: 8px;
+    padding: 40px 60px;
+    gap: 16px;
+    text-align: center;
+  }
+
+  #overlay h2 {
+    font-size: 2rem;
+    color: #7fff7f;
+    text-shadow: 0 0 20px #7fff7f88;
+    letter-spacing: 2px;
+  }
+
+  #overlay p { color: #aaa; font-size: 1rem; line-height: 1.6; }
+
+  #overlay .score-display {
+    font-size: 1.4rem;
+    color: #ffd93d;
+    font-weight: bold;
+  }
+
+  button {
+    margin-top: 8px;
+    padding: 12px 36px;
+    background: #7fff7f22;
+    border: 2px solid #7fff7f;
+    color: #7fff7f;
+    font-size: 1rem;
+    letter-spacing: 2px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  button:hover {
+    background: #7fff7f33;
+    box-shadow: 0 0 20px #7fff7f55;
+  }
+
+  #hint {
+    margin-top: 12px;
+    font-size: 0.78rem;
+    color: #444;
+    letter-spacing: 1px;
+  }
+</style>
+</head>
+<body>
+
+<h1>SNAKE ⇣ GRAVITY</h1>
+
+<div id="info-bar">
+  Puntos: <span id="score">0</span>
+  &nbsp;|&nbsp;
+  Record: <span id="high">0</span>
+  &nbsp;|&nbsp;
+  Nivel: <span id="level">1</span>
+</div>
+
+<div id="gravity-bar">
+  <div id="gravity-label">⬇️</div>
+  <div id="gravity-progress"><div id="gravity-fill" style="width:100%"></div></div>
+  <small id="gravity-next" style="width:70px;text-align:right">Cambia en 10s</small>
+</div>
+
+<div style="position:relative">
+  <canvas id="canvas" width="420" height="420"></canvas>
+  <div id="overlay">
+    <h2>🐍 SNAKE</h2>
+    <p>Usa <b>WASD</b> o las <b>flechas</b> para moverte.<br>
+    La gravedad cambia de dirección cada <b>10 segundos</b>.<br>
+    ¡No choque con las paredes ni contigo mismo!</p>
+    <button onclick="startGame()">JUGAR</button>
+    <div id="hint">ESC = pausar</div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+
+const CELL = 20;
+const COLS = canvas.width / CELL;   // 21
+const ROWS = canvas.height / CELL;  // 21
+const GRAVITY_INTERVAL = 10000;
+
+// Gravity directions cycle: down → right → up → left
+const GRAVITY_DIRS = [
+  { dx: 0,  dy: 1,  emoji: '⬇️' },
+  { dx: 1,  dy: 0,  emoji: '➡️' },
+  { dx: 0,  dy: -1, emoji: '⬆️' },
+  { dx: -1, dy: 0,  emoji: '⬅️' },
+];
+
+let snake, dir, nextDir, food, score, highScore = 0;
+let gravityIdx, gravityTimer;
+let gameLoop, gravityCountdown;
+let running = false, paused = false;
+let flashFrames = 0;
+
+// Block arrow keys from scrolling the page at all times
+window.addEventListener('keydown', e => {
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) {
+    e.preventDefault();
+  }
+}, { passive: false });
+
+function startGame() {
+  overlay.style.display = 'none';
+  score = 0;
+  gravityIdx = 0;
+  gravityTimer = GRAVITY_INTERVAL;
+
+  // Start in the middle, facing right
+  snake = [
+    { x: 11, y: 10 },
+    { x: 10, y: 10 },
+    { x: 9,  y: 10 },
+  ];
+  dir     = { dx: 1, dy: 0 };
+  nextDir = { dx: 1, dy: 0 };
+
+  spawnFood();
+  updateHUD();
+  updateGravityUI();
+
+  if (gameLoop)        clearInterval(gameLoop);
+  if (gravityCountdown) clearInterval(gravityCountdown);
+
+  running = true;
+  paused  = false;
+  gameLoop        = setInterval(tick, 130);
+  gravityCountdown = setInterval(tickGravity, 100);
+  draw();
+}
+
+function spawnFood() {
+  let pos;
+  do {
+    pos = {
+      x: Math.floor(Math.random() * COLS),
+      y: Math.floor(Math.random() * ROWS),
+    };
+  } while (snake.some(s => s.x === pos.x && s.y === pos.y));
+  food = pos;
+}
+
+function tickGravity() {
+  if (!running || paused) return;
+  gravityTimer -= 100;
+  if (gravityTimer <= 0) {
+    gravityIdx   = (gravityIdx + 1) % GRAVITY_DIRS.length;
+    gravityTimer = GRAVITY_INTERVAL;
+    flashFrames  = 8;
+  }
+  updateGravityUI();
+}
+
+function updateGravityUI() {
+  const g = GRAVITY_DIRS[gravityIdx];
+  document.getElementById('gravity-label').textContent = g.emoji;
+  const pct  = (gravityTimer / GRAVITY_INTERVAL * 100).toFixed(1);
+  document.getElementById('gravity-fill').style.width = pct + '%';
+  const secs = (gravityTimer / 1000).toFixed(1);
+  document.getElementById('gravity-next').textContent = `${secs}s`;
+}
+
+function tick() {
+  if (!running || paused) return;
+
+  const g = GRAVITY_DIRS[gravityIdx];
+
+  // Reject input that goes directly against gravity (gravity wins)
+  // i.e. if gravity is down, you can't go up
+  if (nextDir.dx === -g.dx && nextDir.dy === -g.dy) {
+    nextDir = dir; // keep current direction
+  }
+  dir = nextDir;
+
+  const head = snake[0];
+  const nx = head.x + dir.dx;
+  const ny = head.y + dir.dy;
+
+  // Wall collision
+  if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) {
+    endGame(); return;
+  }
+  // Self collision
+  if (snake.some(s => s.x === nx && s.y === ny)) {
+    endGame(); return;
+  }
+
+  snake.unshift({ x: nx, y: ny });
+
+  if (nx === food.x && ny === food.y) {
+    score++;
+    if (score > highScore) highScore = score;
+    updateHUD();
+    spawnFood();
+    if (score % 5 === 0) {
+      clearInterval(gameLoop);
+      gameLoop = setInterval(tick, Math.max(60, 130 - score * 3));
+    }
+  } else {
+    snake.pop();
+  }
+
+  draw();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Background
+  ctx.fillStyle = '#0d0d14';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Grid lines
+  ctx.strokeStyle = '#181825';
+  ctx.lineWidth = 0.5;
+  for (let x = 0; x <= COLS; x++) {
+    ctx.beginPath(); ctx.moveTo(x * CELL, 0); ctx.lineTo(x * CELL, canvas.height); ctx.stroke();
+  }
+  for (let y = 0; y <= ROWS; y++) {
+    ctx.beginPath(); ctx.moveTo(0, y * CELL); ctx.lineTo(canvas.width, y * CELL); ctx.stroke();
+  }
+
+  // Flash on gravity change
+  if (flashFrames > 0) {
+    ctx.fillStyle = `rgba(255, 100, 100, ${flashFrames * 0.04})`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    flashFrames--;
+  }
+
+  // Gravity arrow watermark
+  const g = GRAVITY_DIRS[gravityIdx];
+  ctx.save();
+  ctx.globalAlpha = 0.05;
+  ctx.font = `${canvas.width * 0.9}px serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(g.emoji, canvas.width / 2, canvas.height / 2);
+  ctx.restore();
+
+  // Food
+  ctx.shadowBlur = 14;
+  ctx.shadowColor = '#ff6b6b';
+  ctx.fillStyle   = '#ff4444';
+  ctx.beginPath();
+  ctx.arc(food.x * CELL + CELL / 2, food.y * CELL + CELL / 2, CELL / 2 - 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Snake segments
+  const len = snake.length;
+  snake.forEach((seg, i) => {
+    const t     = 1 - i / len;
+    const pad   = i === 0 ? 1 : 2;
+    const r     = i === 0 ? 5 : 3;
+    const green = Math.floor(120 + t * 135);
+    ctx.fillStyle   = i === 0 ? '#90ff90' : `rgb(20, ${green}, 40)`;
+    ctx.shadowBlur  = i === 0 ? 12 : 0;
+    ctx.shadowColor = '#7fff7f';
+    ctx.beginPath();
+    ctx.roundRect(seg.x * CELL + pad, seg.y * CELL + pad, CELL - pad * 2, CELL - pad * 2, r);
+    ctx.fill();
+  });
+  ctx.shadowBlur = 0;
+
+  // Eyes on head (rotated toward movement direction)
+  const hx = snake[0].x * CELL + CELL / 2;
+  const hy = snake[0].y * CELL + CELL / 2;
+  const angle = Math.atan2(dir.dy, dir.dx);
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(angle);
+  ctx.fillStyle = '#0a0a0f';
+  [[-2, -4], [-2, 4]].forEach(([ex, ey]) => {
+    ctx.beginPath();
+    ctx.arc(ex + 3, ey, 2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.restore();
+}
+
+function endGame() {
+  running = false;
+  clearInterval(gameLoop);
+  clearInterval(gravityCountdown);
+  overlay.innerHTML = `
+    <h2>💀 FIN</h2>
+    <p>Llegaste hasta…</p>
+    <div class="score-display">${score} puntos</div>
+    <p style="color:#777;font-size:0.85rem">Record: ${highScore}</p>
+    <button onclick="startGame()">JUGAR DE NUEVO</button>
+    <div id="hint">ESC = pausar en juego</div>
+  `;
+  overlay.style.display = 'flex';
+}
+
+function updateHUD() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('high').textContent  = highScore;
+  document.getElementById('level').textContent = Math.floor(score / 5) + 1;
+}
+
+document.addEventListener('keydown', e => {
+  const map = {
+    ArrowUp:    { dx: 0,  dy: -1 },
+    ArrowDown:  { dx: 0,  dy: 1  },
+    ArrowLeft:  { dx: -1, dy: 0  },
+    ArrowRight: { dx: 1,  dy: 0  },
+    w: { dx: 0, dy: -1 }, W: { dx: 0, dy: -1 },
+    s: { dx: 0, dy: 1  }, S: { dx: 0, dy: 1  },
+    a: { dx: -1,dy: 0  }, A: { dx: -1,dy: 0  },
+    d: { dx: 1, dy: 0  }, D: { dx: 1, dy: 0  },
+  };
+
+  if (e.key === 'Escape' && running) {
+    paused = !paused;
+    if (paused) {
+      overlay.innerHTML = `<h2>⏸ PAUSA</h2><button onclick="resumeGame()">CONTINUAR</button>`;
+      overlay.style.display = 'flex';
+    } else {
+      overlay.style.display = 'none';
+    }
+    return;
+  }
+
+  const d = map[e.key];
+  if (!d || !running || paused) return;
+  // Prevent 180° reversal
+  if (d.dx === -dir.dx && d.dy === -dir.dy) return;
+  nextDir = d;
+});
+
+function resumeGame() {
+  paused = false;
+  overlay.style.display = 'none';
+}
+
+// Paint dark canvas while on the menu
+ctx.fillStyle = '#0d0d14';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+</script>
+</body>
+</html>
